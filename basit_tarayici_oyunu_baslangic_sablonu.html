@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaç Kaç! – Basit Oyun Şablonu</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0f1226;
+      color: #e7e9f7;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      overflow: hidden;
+    }
+    #ui {
+      position: fixed; inset: 0; pointer-events: none;
+      display: grid; grid-template-rows: auto 1fr auto; padding: 12px;
+    }
+    .row { display: flex; align-items: center; gap: 12px; }
+    .left { justify-content: flex-start; }
+    .right { justify-content: flex-end; }
+    .center { justify-content: center; }
+    .tag { background:#191f45; border:1px solid #2a3372; padding:6px 10px; border-radius:10px; font-size:14px; pointer-events:auto }
+    .btn  { background:#2a3372; border:1px solid #5b6cff; padding:8px 14px; border-radius:12px; font-weight:600; cursor:pointer; pointer-events:auto }
+    .btn:active { transform: translateY(1px) }
+    #message { text-align:center; font-size:18px; opacity:.9 }
+    #canvas { display:block; width:100vw; height:100vh; }
+    /* Mobil odaklı eklemeler */
+    body { touch-action: none; user-select: none; overscroll-behavior: none; }
+    .pads { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom); display:flex; justify-content:space-between; gap:12px; padding:16px; pointer-events: none; }
+    .pad { pointer-events:auto; display:flex; align-items:center; gap:12px }
+    .circleBtn, .wideBtn {
+      background:#2a3372; border:1px solid #5b6cff; color:#e7e9f7;
+      border-radius:999px; font-weight:700; display:grid; place-items:center; cursor:pointer;
+      box-shadow: 0 6px 18px rgba(0,0,0,.25);
+    }
+    .circleBtn { width:64px; height:64px; font-size:22px; }
+    .wideBtn   { width:120px; height:64px; font-size:18px; }
+    .circleBtn:active, .wideBtn:active { transform: translateY(1px) }
+    @media (min-width: 900px){ .pads{display:none;} }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="ui">
+    <div class="row left">
+      <div class="tag">⬅️ ⮕ Hareket | ⬆️ Zıpla | 🅁 Yeniden başlat</div>
+    </div>
+    <div class="row center"><div id="message"></div></div>
+    <div class="row right">
+      <button id="restart" class="btn">Yeniden Başlat</button>
+    </div>
+    <!-- Mobil kontrol pedleri -->
+    <div class="pads">
+      <div class="pad">
+        <button id="btn-left" class="circleBtn" aria-label="sol">◀</button>
+        <button id="btn-right" class="circleBtn" aria-label="sağ">▶</button>
+      </div>
+      <div class="pad">
+        <button id="btn-jump" class="wideBtn" aria-label="zıpla">Zıpla</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  // "Kaç Kaç!" – Basit engelden kaçma oyunu (tek dosya)
+  // Hedef: Mümkün olduğunca uzun süre hayatta kal ve skor topla.
+
+  const cvs = document.getElementById('canvas');
+  const ctx = cvs.getContext('2d');
+  const msg = document.getElementById('message');
+  const restartBtn = document.getElementById('restart');
+
+  // Oyun alanını cihaza göre ölçekle
+  function resize() {
+    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const vw = Math.floor(window.innerWidth);
+    const vh = Math.floor((window.visualViewport?.height) || window.innerHeight);
+    cvs.width = Math.floor(vw * DPR);
+    cvs.height = Math.floor(vh * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize, { passive: true });
+  resize();
+
+  // Faydalı kısayollar
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rand = (min, max) => Math.random() * (max - min) + min;
+
+  // Girdi
+  const input = { left:false, right:false, up:false };
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft' || e.key === 'a') input.left = true;
+    if (e.key === 'ArrowRight' || e.key === 'd') input.right = true;
+    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') input.up = true;
+    if (e.key.toLowerCase() === 'r') restart();
+  });
+  window.addEventListener('keyup', e => {
+    if (e.key === 'ArrowLeft' || e.key === 'a') input.left = false;
+    if (e.key === 'ArrowRight' || e.key === 'd') input.right = false;
+    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') input.up = false;
+  });
+  // Basit mobil kontroller (ekranın sol/sağ/üst bölgeleri)
+  window.addEventListener('touchstart', e => handleTouch(e, true));
+  window.addEventListener('touchend',   e => handleTouch(e, false));
+  function handleTouch(e, down){
+    for (const t of e.changedTouches) {
+      const x = t.clientX, y = t.clientY;
+      if (y > innerHeight * 0.4) {
+        if (x < innerWidth * 0.5) input.left = down; else input.right = down;
+      } else if (down) {
+        input.up = true; setTimeout(()=> input.up=false, 80);
+      }
+    }
+  }
+
+  // Dünya
+  let state;
+  function createState(){
+    return {
+      time:0, score:0, best: Number(localStorage.getItem('best')||0),
+      player: { x: 120, y: 0, w: 28, h: 32, vx:0, vy:0, onGround:false },
+      ground: { y: innerHeight - 100, color:'#1b2152'},
+      obstacles: [],
+      particles: [],
+      running: true,
+      speed: 4,
+    }
+  }
+
+  function restart(){ state = createState(); msg.textContent = ''; }
+  restart();
+  restartBtn.addEventListener('click', restart);
+
+  // Mobil butonlara basılı tutma davranışı + ekran kilidi
+  function bindHold(el, onDown, onUp){
+    const d = (ev)=>{ ev.preventDefault(); onDown(); };
+    const u = (ev)=>{ ev.preventDefault(); onUp(); };
+    el?.addEventListener('touchstart', d, { passive:false });
+    el?.addEventListener('touchend',   u, { passive:false });
+    el?.addEventListener('touchcancel',u, { passive:false });
+    el?.addEventListener('mousedown',  d);
+    window.addEventListener('mouseup', u);
+  }
+  bindHold(document.getElementById('btn-left'), ()=> input.left=true,  ()=> input.left=false);
+  bindHold(document.getElementById('btn-right'),()=> input.right=true, ()=> input.right=false);
+  bindHold(document.getElementById('btn-jump'), ()=> { input.up=true; setTimeout(()=> input.up=false, 120); }, ()=>{});
+
+  // Opsiyonel: Ekranın kapanmasını engelle (destekleyen tarayıcılarda)
+  let wakeLock;
+  async function lockScreen(){
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch(e){}
+  }
+  ['click','touchstart'].forEach(evt => window.addEventListener(evt, lockScreen, { once:true, passive:true }));
+
+  // Engelleri üret
+  function spawnObstacle(){
+    const w = rand(24, 60);
+    const h = rand(24, 120);
+    const gapY = state.ground.y - h;
+    state.obstacles.push({ x: innerWidth + w, y: gapY, w, h, passed:false });
+  }
+
+  // Basit parçacık efekti
+  function puff(x,y,count=8){
+    for(let i=0;i<count;i++){
+      state.particles.push({
+        x, y, r: rand(2,4), vx: rand(-1,1), vy: rand(-2,-0.5), life: rand(0.4,0.8)
+      });
+    }
+  }
+
+  // Fizik sabitleri
+  const GRAV = 0.7, JUMP = -12, MOVE = 0.7, FRICTION = 0.85;
+
+  // Ana döngü
+  let last = performance.now();
+  function loop(now){
+    const dt = clamp((now - last) / 16.67, 0, 2); // ~60 FPS
+    last = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  function update(dt){
+    state.time += dt;
+    if (!state.running) return;
+
+    // Zorluk ilerledikçe artsın
+    state.speed += 0.0009 * dt;
+
+    // Oyuncu
+    const p = state.player;
+    if (input.left)  p.vx -= MOVE * dt;
+    if (input.right) p.vx += MOVE * dt;
+    p.vx *= FRICTION; // sürtünme
+
+    // Zıplama
+    if (input.up && p.onGround){ p.vy = JUMP; p.onGround=false; puff(p.x+p.w/2, p.y+p.h, 12); }
+
+    // Yer çekimi + hareket
+    p.vy += GRAV * dt;
+    p.x += p.vx * 6 * dt;
+    p.y += p.vy * 6 * dt;
+
+    // Yer çarpışması
+    const gy = state.ground.y - p.h;
+    if (p.y >= gy){ p.y = gy; p.vy = 0; p.onGround = true; }
+
+    // Ekran sınırları
+    p.x = clamp(p.x, 10, innerWidth - p.w - 10);
+
+    // Engeller
+    if (state.obstacles.length === 0 || (state.obstacles.at(-1).x < innerWidth - rand(120, 260))) {
+      spawnObstacle();
+    }
+    for (const o of state.obstacles){ o.x -= state.speed * 4 * dt; }
+    // Temizle
+    state.obstacles = state.obstacles.filter(o => o.x + o.w > -100);
+
+    // Skor & çarpışma
+    for (const o of state.obstacles){
+      if (!o.passed && o.x + o.w < p.x){
+        o.passed = true; state.score += 1;
+      }
+      if (rectsOverlap(p, o)) gameOver();
+    }
+
+    // Parçacıklar
+    for (const part of state.particles){
+      part.x += part.vx * 6 * dt; part.y += part.vy * 6 * dt; part.life -= 0.02 * dt;
+    }
+    state.particles = state.particles.filter(pt => pt.life > 0);
+  }
+
+  function rectsOverlap(a,b){
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function gameOver(){
+    if (!state.running) return;
+    state.running = false;
+    state.best = Math.max(state.best, state.score);
+    localStorage.setItem('best', String(state.best));
+    msg.textContent = `☠️ Oyun bitti! Skor: ${state.score} | En iyi: ${state.best} — R ile yeniden başlat.`;
+    if (navigator.vibrate) navigator.vibrate(80);
+    puff(state.player.x + state.player.w/2, state.player.y + state.player.h/2, 24);
+  } | En iyi: ${state.best} — R ile yeniden başlat.`;
+    puff(state.player.x + state.player.w/2, state.player.y + state.player.h/2, 24);
+  }
+
+  function render(){
+    // Arkaplan
+    ctx.clearRect(0,0,innerWidth,innerHeight);
+
+    // Basit degrade gökyüzü
+    const g = ctx.createLinearGradient(0,0,0,innerHeight);
+    g.addColorStop(0,'#12163a');
+    g.addColorStop(1,'#0b0e23');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,innerWidth,innerHeight);
+
+    // Zemin
+    ctx.fillStyle = state.ground.color;
+    ctx.fillRect(0, state.ground.y, innerWidth, innerHeight - state.ground.y);
+
+    // Skor
+    ctx.fillStyle = '#c9cffc';
+    ctx.font = '600 18px system-ui';
+    ctx.fillText(`Skor: ${state.score}  •  En iyi: ${state.best}`, 14, 28);
+
+    // Oyuncu (küçük bir kahraman kare)
+    const p = state.player;
+    ctx.fillStyle = '#5b6cff';
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+    // Göz
+    ctx.fillStyle = '#0f1226';
+    ctx.fillRect(p.x + p.w - 10, p.y + 8, 4, 4);
+
+    // Engeller
+    for (const o of state.obstacles){
+      ctx.fillStyle = '#ff6b6b';
+      ctx.fillRect(o.x, o.y, o.w, o.h);
+      // Üstte sivri uç efekti
+      ctx.fillStyle = '#ff9c9c';
+      ctx.fillRect(o.x, o.y, o.w, 6);
+    }
+
+    // Parçacıklar
+    for (const pt of state.particles){
+      ctx.globalAlpha = Math.max(pt.life, 0);
+      ctx.fillStyle = '#a2a8ff';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // İpucu
+    if (state.time < 120 && state.running) {
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.font = '500 16px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('Engellerden kaç, skor yap! (Mobil: alt yarı sol/sağ hareket, üst yarı zıplama)', innerWidth/2, 56);
+      ctx.textAlign = 'start';
+    }
+  }
+  </script>
+</body>
+</html>
